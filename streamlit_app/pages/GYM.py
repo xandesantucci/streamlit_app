@@ -1,9 +1,7 @@
 import streamlit as st
 import pandas as pd
-# from pandas.tseries.offsets import DateOffset
 from datetime import datetime, timedelta
-
-from utils import st_write_justify,update_github_json,select_all,insert_one, select_fato_com_dimensoes
+from utils import st_write_justify, update_github_json, select_all, insert_one, select_fact_with_dimensions
 import time
 import numpy as np
 import plotly.express as px
@@ -18,52 +16,61 @@ st.set_page_config(
 
 st.markdown('<h1 class="section-header">' + "💪" + t("gym_title", st.session_state.lang) + '</h1>', unsafe_allow_html=True)
 
-# df = pd.DataFrame(select_all('gym'))
-df = pd.DataFrame(select_fato_com_dimensoes("fct_training", ["dim_training", "dim_exercise"]))
-
+df_raw = pd.DataFrame(select_fact_with_dimensions("fct_training", ["dim_training", "dim_exercise"]))
+df = df_raw.copy()
 lang = st.session_state.lang
 
 col1, col2, col3 = st.columns([1, 1, 1])
 
-with col1:
+# Handle training and group passed from other pages (e.g. CALENDAR)
+training_options = np.sort(df['nbr_training'].unique())[::-1]
+training_index = 0
+if "treino_selecionado" in st.session_state and st.session_state["treino_selecionado"] is not None:
+    matched_training = np.where(training_options == st.session_state["treino_selecionado"])[0]
+    if len(matched_training) > 0:
+        training_index = int(matched_training[0])
+    st.session_state["treino_selecionado"] = None
 
-    st.selectbox(t("gym_training",lang), options=np.sort(df['nbr_training'].unique())[::-1],key="select_traine_page")
-    df = df[df['nbr_training'] == st.session_state.select_traine_page]
+with col1:
+    selected_training = st.selectbox(
+        t("gym_training", lang),
+        options=training_options,
+        index=training_index,
+        key="select_traine_page"
+    )
+    df = df[df['nbr_training'] == selected_training]
 
 with col2:
-
-    if "grupo_sugerido" in st.session_state:
-        st.session_state["grupo_sugerido"]
-        index_grupo_df = np.where(df['group'] == st.session_state["grupo_sugerido"])[0][0]
+    group_options = np.sort(df['group'].unique())
+    group_index = 0
+    if "grupo_sugerido" in st.session_state and st.session_state["grupo_sugerido"] is not None:
+        matched_group = np.where(group_options == st.session_state["grupo_sugerido"])[0]
+        if len(matched_group) > 0:
+            group_index = int(matched_group[0])
         st.session_state["grupo_sugerido"] = None
-    else:
-        index_grupo_df = 0
-    
 
-    list_group = st.selectbox(t("gym_series",lang), np.sort(df['group'].unique()), index=index_grupo_df)
-    df = df[df['group'] == list_group]
+    selected_group = st.selectbox(t("gym_series", lang), group_options, index=group_index)
+    df = df[df['group'] == selected_group]
 
 with col3:
+    rest_seconds = st.number_input(t("gym_break", lang), value=60, step=5)
 
-    segundos = st.number_input(t("gym_break",lang),value=60,step=5)
+latest_exercises = df.groupby('exercise').tail(3)
 
-ultimos = df.groupby('exercise').tail(3)
+# Create ranking within exercise
+latest_exercises['order_rank'] = latest_exercises.groupby(['exercise', 'nbr_series', 'order_exercise']).cumcount() + 1
 
-# Criar ranking dentro do exercício
-ultimos['ordem'] = ultimos.groupby(['exercise','nbr_series','order_exercise']).cumcount() + 1
-
-# Pivotar
-resultado = ultimos.pivot(
-    index=['exercise','nbr_series','order_exercise'],
-    columns='ordem',
+# Pivot
+result = latest_exercises.pivot(
+    index=['exercise', 'nbr_series', 'order_exercise'],
+    columns='order_rank',
     values='weight'
 ).reset_index()
 
-resultado = resultado.sort_values(['order_exercise']).reset_index(drop=True)
+result = result.sort_values(['order_exercise']).reset_index(drop=True)
 
 try:
-    # Renomear colunas
-    resultado.columns = [
+    result.columns = [
         'Exercise',
         'Series',
         'order_exercise',
@@ -71,17 +78,17 @@ try:
         'Last',
         'Now'
     ]
-except:
+except Exception:
     try:
-        resultado.columns = [
+        result.columns = [
             'Exercise',
             'Series',
             'order_exercise',
             'Last',
             'Now'
         ]
-    except:
-        resultado.columns = [
+    except Exception:
+        result.columns = [
             'Exercise',
             'Series',
             'order_exercise',
@@ -89,70 +96,26 @@ except:
         ]
 
 try:
-    resultado['Dif'] = resultado['Now'] - resultado['Last']
-except:
-    resultado['Dif'] = 0
+    result['Dif'] = result['Now'] - result['Last']
+except Exception:
+    result['Dif'] = 0
 
 try:
-    resultado['Proposition'] = np.where(
-        resultado['Dif'] == 0,
-        (resultado['Now'] - resultado['3 Weeks']),
-        resultado['Dif']
+    result['Proposition'] = np.where(
+        result['Dif'] == 0,
+        (result['Now'] - result['3 Weeks']),
+        result['Dif']
     )
-except:
-    resultado['Proposition'] = 0
+except Exception:
+    result['Proposition'] = 0
 
-resultado['Proposition'] = np.where(
-    resultado['Proposition'] == 0,
-    resultado['Now'] * 1.08,
-    resultado['Now']
+result['Proposition'] = np.where(
+    result['Proposition'] == 0,
+    result['Now'] * 1.08,
+    result['Now']
 )
-# else:
-#     resultado['Proposition'] = resultado['Proposition'] + resultado['Now']
 
-resultado['Exercise'] = resultado['Exercise'].str.capitalize()
-
-# df_exdad = resultado.copy()
-
-# st.markdown("""
-# <style>
-# .card {
-#     background: linear-gradient(145deg, #1E293B, #0F172A);
-#     padding: 20px;
-#     border-radius: 16px;
-#     border: 1px solid #263449;
-#     box-shadow: 0px 6px 18px rgba(0,0,0,0.35);
-#     margin-bottom: 15px;
-#     display: flex;
-#     align-items: center;
-#     justify-content: space-between;
-#     gap: 16px;
-# }
-
-# .metric {
-#     font-size: 22px;
-#     font-weight: 800;
-#     color: #22C55E;
-#     margin-top: 2px;
-# }
-
-# .badge {
-#     display: inline-block;
-#     padding: 4px 10px;
-#     border-radius: 999px;
-#     background-color: #22C55E;
-#     color: #0F172A;
-#     font-size: 15px;
-#     font-weight: 700;
-#     margin-top: 4px;
-# }
-# </style>
-# """, unsafe_allow_html=True)
-
-
-
-
-
+result['Exercise'] = result['Exercise'].str.capitalize()
 
 if "historico" not in st.session_state:
     st.session_state.historico = []
@@ -161,16 +124,36 @@ if "saved" not in st.session_state:
     st.session_state.saved = []
 
 
-for exercise in resultado['Exercise'].unique():
+for exercise in result['Exercise'].unique():
+    df_exercise_info = df[df['exercise'] == exercise.lower()]
+    series_val = ""
+    reps_val = ""
+    if not df_exercise_info.empty:
+        first_info = df_exercise_info.iloc[0]
+        if "series" in df_exercise_info.columns and pd.notna(first_info["series"]):
+            series_val = str(first_info["series"])
+        elif "nbr_series" in df_exercise_info.columns and pd.notna(first_info["nbr_series"]):
+            series_val = str(first_info["nbr_series"])
 
-    with st.expander(exercise,key=f'my_expander_id_{exercise}'):
+        if "rep" in df_exercise_info.columns and pd.notna(first_info["rep"]):
+            reps_val = str(first_info["rep"])
+        elif "reps" in df_exercise_info.columns and pd.notna(first_info["reps"]):
+            reps_val = str(first_info["reps"])
+
+    if series_val and reps_val:
+        expander_title = f"{exercise} [{series_val} - {reps_val}]"
+    elif series_val:
+        expander_title = f"{exercise} [{series_val}]"
+    else:
+        expander_title = exercise
+
+    with st.expander(expander_title, key=f'my_expander_id_{exercise}'):
         
-        placeholder = st.empty()
+        timer_placeholder = st.empty()
 
-        col1, col2, col3, col4, col5, col6      = st.columns([1,1,2.5,2.5,1,1])
+        col1, col2, col3, col4, col5, col6 = st.columns([1, 1, 2.5, 2.5, 1, 1])
     
         with col1:
-
             st.markdown("""
             <style>
             .center-column {
@@ -180,72 +163,55 @@ for exercise in resultado['Exercise'].unique():
             </style>
             """, unsafe_allow_html=True)
 
-            if st.button(t("gym_start",lang),key=f'exercise_button_id_{exercise}',width='stretch'):
-                        
-                        horario_fim = datetime.now() + timedelta(seconds=segundos) - timedelta(hours=3)
+            if st.button(t("gym_start", lang), key=f'exercise_button_id_{exercise}', width='stretch'):
+                end_time = datetime.now() + timedelta(seconds=rest_seconds) - timedelta(hours=3)
 
-                        for i in range(segundos, -1, -1):
+                for i in range(rest_seconds, -1, -1):
+                    mins, secs = divmod(i, 60)
+                    timer_placeholder.markdown(
+                        f"""
+                        <h1 style='text-align:center;font-size:50px;'>
+                            {mins:02d}:{secs:02d}
+                        </h1>
+                        """,
+                        unsafe_allow_html=True
+                    )
+                    time.sleep(1)
+                st.session_state.historico.append(f'exercise_button_id_{exercise}')
 
-                            mins, secs = divmod(i, 60)
+        performed_count = st.session_state.historico.count(f'exercise_button_id_{exercise}')
 
-                            placeholder.markdown(
-                                f"""
-                                <h1 style='text-align:center;font-size:50px;'>
-                                    {mins:02d}:{secs:02d}
-                                </h1>
-                                """,
-                                unsafe_allow_html=True
-                            )
-
-                            time.sleep(1)
-                        st.session_state.historico.append(f'exercise_button_id_{exercise}')
-
-        quantidade = st.session_state.historico.count(f'exercise_button_id_{exercise}')
-
-        df_result = resultado[['Exercise','Now','Proposition']]
+        df_result = result[['Exercise', 'Now', 'Proposition']]
         df_result = df_result[df_result['Exercise'] == exercise]
-        df_result['Performed'] = quantidade
+        df_result['Performed'] = performed_count
 
         with col2:
+            new_weight = st.number_input(
+                t("gym_weight", lang),
+                value=df_result['Now'].iloc[0],
+                step=0.5,
+                key=f'exercise_number_id_{exercise}'
+            )
 
-            new_weight = st.number_input(t("gym_weight",lang),value=df_result['Now'].iloc[0],step=0.5,key=f'exercise_number_id_{exercise}')
-
-        # df_fct_update = pd.DataFrame(select_all("fct_training"))
-
-        # df_update_github = df[df['exercise'] == exercise.lower()].reset_index(drop=True)
-        # df_update_github
         fct_cd_training = df['cd_training'][df['exercise'] == exercise.lower()].reset_index(drop=True).iloc[0]
-        # df_aux
-
-        # df_update_github = df_update_github.sort_values('dt_ymd', ascending=True).reset_index(drop=True)
-        # df_update_github = df_update_github.tail(1).reset_index(drop=True)
-
         fct_dt_ymd = df['dt_ymd'][df['exercise'] == exercise.lower()].reset_index(drop=True).iloc[0]
-        # df_update_github['weight'] = new_weight
-        # df_update_github['dt_ymd'] = datetime.now().strftime('%Y-%m-%d')
 
-        data_fct_update = {'dt_ymd':datetime.now().strftime('%Y-%m-%d'),
-                           'cd_training':fct_cd_training,
-                           'weight':new_weight}
+        data_fct_update = {
+            'dt_ymd': datetime.now().strftime('%Y-%m-%d'),
+            'cd_training': fct_cd_training,
+            'weight': new_weight
+        }
 
-        df_data = resultado[resultado['Exercise'] == exercise].reset_index()
+        df_exercise_data = result[result['Exercise'] == exercise].reset_index()
+        target_series = df_exercise_data['Series'].iloc[0]
 
-        data = df_data['Series'].iloc[0]
-
-        if data == st.session_state.historico.count(f'exercise_button_id_{exercise}'):
-
+        if target_series == st.session_state.historico.count(f'exercise_button_id_{exercise}'):
             st.write('Updating...')
-
             insert_one("fct_training", data_fct_update)
-
-            # insert_one("gym", df_update_github.iloc[0].to_dict())
-
             st.write('Done')
-
             st.session_state.historico = []
 
         with col3:
-            
             if pd.isna(df_result['Now'].iloc[0]):
                 st.metric("🏋️ Atual", "-", border=True)
             else:
@@ -255,10 +221,9 @@ for exercise in resultado['Exercise'].unique():
             if pd.isna(df_result['Proposition'].iloc[0]):
                 st.metric("🎯 Meta", "-", border=True)
             else:
-                st.metric("🎯 Meta", f"{df_result['Proposition'].iloc[0]:.1f} kg", delta='8%', width="stretch", height="content",border=True)
+                st.metric("🎯 Meta", f"{df_result['Proposition'].iloc[0]:.1f} kg", delta='8%', width="stretch", height="content", border=True)
 
         with col5:
-
             st.markdown("""
             <style>
             .center-column {
@@ -269,11 +234,15 @@ for exercise in resultado['Exercise'].unique():
             </style>
             """, unsafe_allow_html=True)
 
-            # st.button(t("gym_save",lang),key=f'save_button_id_{exercise}',on_click=insert_one,args=("gym", df_update_github.iloc[0].to_dict()),width='stretch')
-            st.button(t("gym_save",lang),key=f'save_button_id_{exercise}',on_click=insert_one,args=("fct_training", data_fct_update),width='stretch')
+            st.button(
+                t("gym_save", lang),
+                key=f'save_button_id_{exercise}',
+                on_click=insert_one,
+                args=("fct_training", data_fct_update),
+                width='stretch'
+            )
 
         with col6:
-
             st.markdown("""
             <style>
             .center-column {
@@ -284,34 +253,42 @@ for exercise in resultado['Exercise'].unique():
             </style>
             """, unsafe_allow_html=True)
 
-            if fct_dt_ymd == datetime.now().date():
-                st.session_state[f'checkbox_id_{exercise}'] = True
-            else:
-                st.session_state[f'checkbox_id_{exercise}'] = False
+            # Verifica se existe registro para este exercício na data de hoje
+            today_str = datetime.now().strftime('%Y-%m-%d')
+            exercise_done_today = False
+            if 'dt_ymd' in df_raw.columns:
+                df_ex_records = df_raw[df_raw['exercise'] == exercise.lower()]
+                if not df_ex_records.empty:
+                    dates_str = pd.to_datetime(df_ex_records['dt_ymd']).dt.strftime('%Y-%m-%d')
+                    exercise_done_today = today_str in dates_str.values
 
-            st.checkbox(t("gym_done", lang), key=f'checkbox_id_{exercise}',width='stretch')
+            st.session_state[f'checkbox_id_{exercise}'] = bool(exercise_done_today)
+            st.checkbox(t("gym_done", lang), key=f'checkbox_id_{exercise}', width='stretch')
 
 
 try:
-    resultado_dataframe = resultado[['Exercise','3 Weeks','Last', 'Now', 'Dif']]
-except:
+    result_dataframe = result[['Exercise', '3 Weeks', 'Last', 'Now', 'Dif']]
+except Exception:
     try:
-        resultado_dataframe = resultado[['Exercise','Last', 'Now', 'Dif']]
-    except:
-        resultado_dataframe = resultado[['Exercise', 'Now', 'Dif']]
+        result_dataframe = result[['Exercise', 'Last', 'Now', 'Dif']]
+    except Exception:
+        result_dataframe = result[['Exercise', 'Now', 'Dif']]
 
 
-st.dataframe(resultado_dataframe.style.format({
-'3 Weeks': '{:.1f}',
-'Last': '{:.1f}',
-'Now': '{:.1f}',
-'Dif': '{:.1f}'
-}).highlight_between('Dif',left=0.1, right=10,color='green'),hide_index=True,height=(len(resultado_dataframe) + 1) * 36,
+st.dataframe(
+    result_dataframe.style.format({
+        '3 Weeks': '{:.1f}',
+        'Last': '{:.1f}',
+        'Now': '{:.1f}',
+        'Dif': '{:.1f}'
+    }).highlight_between('Dif', left=0.1, right=10, color='green'),
+    hide_index=True,
+    height=(len(result_dataframe) + 1) * 36,
     column_config={
         "Exercise": st.column_config.TextColumn(width="medium"),
         "3 Weeks": st.column_config.NumberColumn(width="small"),
         "Last": st.column_config.NumberColumn(width="small"),
         "Now": st.column_config.NumberColumn(width="small"),
         "Dif": st.column_config.NumberColumn(width="small"),
-    })
-
+    }
+)

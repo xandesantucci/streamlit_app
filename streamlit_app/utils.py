@@ -4,27 +4,23 @@ import requests
 import json
 import base64
 import pandas as pd
-# from github import Github
-# import pywhatkit as kit
-# # import smtplib
-# # from email.mime.text import MIMEText
-# # from email.mime.multipart import MIMEMultipart
 import psycopg2
 from psycopg2.extras import execute_values
 from contextlib import contextmanager
 import tomllib
 from pathlib import Path
 from functools import lru_cache
+import os
+from psycopg2 import sql
 
 # ─────────────────────────────────────────────
-# LEITURA DO CONFIG.TOML
+# CONFIG.TOML READING
 # ─────────────────────────────────────────────
-import os
 
 def get_db_config() -> dict:
-    """Lê config do st.secrets (produção) ou do toml local (desenvolvimento)."""
+    """Reads database configuration from st.secrets (production) or local toml file (development)."""
     try:
-        # Produção: st.secrets disponível
+        # Production: st.secrets available
         return {
             "host":            st.secrets["SUPABASE_HOST"],
             "port":            st.secrets.get("SUPABASE_PORT", "6543"),
@@ -35,9 +31,9 @@ def get_db_config() -> dict:
             "connect_timeout": 10,
         }
     except Exception:
-        # Local: lê do toml
-        CONFIG_PATH = Path("folder_gitignore/config_app.toml")
-        with open(CONFIG_PATH, "rb") as f:
+        # Local: read from toml file
+        config_path = Path("folder_gitignore/config_app.toml")
+        with open(config_path, "rb") as f:
             config = tomllib.load(f)
         return {
             "host":            config["SUPABASE_HOST"],
@@ -52,187 +48,158 @@ def get_db_config() -> dict:
 DB_CONFIG = get_db_config()
 
 # ─────────────────────────────────────────────
-# GERENCIADOR DE CONEXÃO
+# CONNECTION MANAGER
 # ─────────────────────────────────────────────
 @contextmanager
 def get_connection():
-    """Abre e fecha a conexão automaticamente."""
+    """Opens and closes database connection automatically."""
     conn = None
     try:
         conn = psycopg2.connect(**DB_CONFIG)
         yield conn
         conn.commit()
     except psycopg2.OperationalError as e:
-        print(f"[ERRO] Falha na conexão: {e}")
+        print(f"[ERROR] Connection failed: {e}")
         raise
     except Exception as e:
         if conn:
             conn.rollback()
-        print(f"[ERRO] Transação revertida: {e}")
+        print(f"[ERROR] Transaction rolled back: {e}")
         raise
     finally:
         if conn:
             conn.close()
 
-from psycopg2 import sql
 
-
-def _colunas_da_tabela(cur, tabela: str) -> list[str]:
-    """Retorna os nomes das colunas de uma tabela."""
-    cur.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(sql.Identifier(tabela)))
+def _get_table_columns(cur, table: str) -> list[str]:
+    """Returns the column names of a database table."""
+    cur.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(sql.Identifier(table)))
     return [desc[0] for desc in cur.description]
 
 
-def select_fato_com_dimensoes(fato: str, dimensoes: list[str]) -> list[dict]:
+def select_fact_with_dimensions(fact_table: str, dimension_tables: list[str]) -> list[dict]:
     """
-    Retorna a tabela fato com as colunas das dimensões (LEFT JOIN).
-    Cada dimensão liga em qualquer tabela já incluída (fato ou outra dimensão)
-    pelas colunas 'cd_*' em comum.
+    Returns the fact table joined with dimensions (LEFT JOIN).
+    Each dimension is linked to any already included table by matching 'cd_*' keys.
     """
     with get_connection() as conn:
         with conn.cursor() as cur:
-            cols_fato = _colunas_da_tabela(cur, fato)
+            fact_columns = _get_table_columns(cur, fact_table)
 
             select_parts = [
-                sql.SQL("f.{}").format(sql.Identifier(c)) for c in cols_fato
+                sql.SQL("f.{}").format(sql.Identifier(c)) for c in fact_columns
             ]
-            nomes_usados = set(cols_fato)
+            used_names = set(fact_columns)
             joins = []
 
-            # tabelas já ligadas: (nome, alias, colunas) -> começa pela fato
-            ligadas = [(fato, "f", cols_fato)]
-            pendentes = list(dimensoes)
-            contador = 0
+            # Linked tables: (name, alias, columns) -> starts with fact table
+            linked_tables = [(fact_table, "f", fact_columns)]
+            pending_dimensions = list(dimension_tables)
+            counter = 0
 
-            while pendentes:
-                progresso = False
+            while pending_dimensions:
+                progress = False
 
-                for dim in list(pendentes):
-                    cols_dim = _colunas_da_tabela(cur, dim)
+                for dim in list(pending_dimensions):
+                    dim_columns = _get_table_columns(cur, dim)
 
-                    # procura a primeira tabela já ligada com chave cd_* em comum
-                    pai = None
-                    for nome_pai, alias_pai, cols_pai in ligadas:
-                        chaves = [
-                            c for c in cols_dim
-                            if c.lower().startswith("cd_") and c in cols_pai
+                    # Look for first linked table with matching cd_* key
+                    parent = None
+                    for parent_name, parent_alias, parent_cols in linked_tables:
+                        keys = [
+                            c for c in dim_columns
+                            if c.lower().startswith("cd_") and c in parent_cols
                         ]
-                        if chaves:
-                            pai = (alias_pai, chaves)
+                        if keys:
+                            parent = (parent_alias, keys)
                             break
 
-                    if pai is None:
-                        continue  # tenta na próxima rodada
+                    if parent is None:
+                        continue  # Try next round
 
-                    alias_pai, chaves = pai
-                    alias = f"d{contador}"
-                    contador += 1
+                    parent_alias, keys = parent
+                    alias = f"d{counter}"
+                    counter += 1
 
-                    condicao = sql.SQL(" AND ").join(
+                    join_condition = sql.SQL(" AND ").join(
                         sql.SQL("{p}.{c} = {a}.{c}").format(
-                            p=sql.Identifier(alias_pai),
+                            p=sql.Identifier(parent_alias),
                             c=sql.Identifier(k),
                             a=sql.Identifier(alias),
                         )
-                        for k in chaves
+                        for k in keys
                     )
                     joins.append(
                         sql.SQL("LEFT JOIN {t} AS {a} ON {cond}").format(
                             t=sql.Identifier(dim),
                             a=sql.Identifier(alias),
-                            cond=condicao,
+                            cond=join_condition,
                         )
                     )
 
-                    for c in cols_dim:
-                        # não repete chaves cd_* que já estão no resultado
-                        if c in chaves or (c.lower().startswith("cd_") and c in nomes_usados):
+                    for col in dim_columns:
+                        if col in keys or (col.lower().startswith("cd_") and col in used_names):
                             continue
-                        nome = c if c not in nomes_usados else f"{dim}_{c}"
-                        nomes_usados.add(nome)
+                        name = col if col not in used_names else f"{dim}_{col}"
+                        used_names.add(name)
                         select_parts.append(
                             sql.SQL("{a}.{c} AS {n}").format(
                                 a=sql.Identifier(alias),
-                                c=sql.Identifier(c),
-                                n=sql.Identifier(nome),
+                                c=sql.Identifier(col),
+                                n=sql.Identifier(name),
                             )
                         )
 
-                    ligadas.append((dim, alias, cols_dim))
-                    pendentes.remove(dim)
-                    progresso = True
+                    linked_tables.append((dim, alias, dim_columns))
+                    pending_dimensions.remove(dim)
+                    progress = True
 
-                if not progresso:
+                if not progress:
                     raise ValueError(
-                        f"Não encontrei chave 'cd_*' em comum para ligar: {pendentes}"
+                        f"Could not find common 'cd_*' key to link: {pending_dimensions}"
                     )
 
-            query = sql.SQL("SELECT {cols} FROM {fato} AS f {joins}").format(
+            query = sql.SQL("SELECT {cols} FROM {fact_table} AS f {joins}").format(
                 cols=sql.SQL(", ").join(select_parts),
-                fato=sql.Identifier(fato),
+                fact_table=sql.Identifier(fact_table),
                 joins=sql.SQL(" ").join(joins),
             )
 
             cur.execute(query)
-            colunas_retorno = [desc[0] for desc in cur.description]
+            return_columns = [desc[0] for desc in cur.description]
             rows = cur.fetchall()
 
-    return [dict(zip(colunas_retorno, row)) for row in rows]
+    return [dict(zip(return_columns, row)) for row in rows]
+
+
+# Backward compatibility alias
+select_fato_com_dimensoes = select_fact_with_dimensions
+
+
 # ─────────────────────────────────────────────
-# FUNÇÕES DE LEITURA
+# READ FUNCTIONS
 # ─────────────────────────────────────────────
-def select_all(tabela: str, colunas: list[str] = None) -> list[dict]:
-    """Retorna todos os registros de uma tabela como lista de dicionários."""
-    cols = ", ".join(colunas) if colunas else "*"
-    sql  = f"SELECT {cols} FROM {tabela}"
- 
+def select_all(table: str, columns: list[str] = None) -> list[dict]:
+    """Returns all rows from a table as a list of dictionaries."""
+    cols = ", ".join(columns) if columns else "*"
+    query = f"SELECT {cols} FROM {table}"
+
     with get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql)
-            colunas_retorno = [desc[0] for desc in cur.description]
+            cur.execute(query)
+            return_columns = [desc[0] for desc in cur.description]
             rows = cur.fetchall()
- 
-    resultado = [dict(zip(colunas_retorno, row)) for row in rows]
-    # print(f"[OK] {len(resultado)} registro(s) retornado(s) de '{tabela}'.")
-    return resultado
+
+    return [dict(zip(return_columns, row)) for row in rows]
+
 
 # ─────────────────────────────────────────────
-# FUNÇÕES DE INSERT
+# INSERT FUNCTIONS
 # ─────────────────────────────────────────────
-# def insert_one(tabela: str, dados: dict) -> None:
-#     """Insere ou atualiza um registro baseado em dt_ymd + exercise."""
-#     def sanitize(val):
-#         if hasattr(val, 'item'):
-#             return val.item()
-#         if pd.isna(val):
-#             return None
-#         return val
-
-#     dados = {k: sanitize(v) for k, v in dados.items()}
-
-#     colunas       = ", ".join(f'"{k}"' for k in dados.keys())
-#     placeholders  = ", ".join(["%s"] * len(dados))
-#     updates       = ", ".join(f'"{k}" = EXCLUDED."{k}"' for k in dados.keys() if k not in ("dt_ymd", "exercise"))
-
-#     sql = f"""
-#         INSERT INTO {tabela} ({colunas})
-#         VALUES ({placeholders})
-#         ON CONFLICT (dt_ymd, exercise)
-#         DO UPDATE SET {updates}
-#     """
-
-#     with get_connection() as conn:
-#         with conn.cursor() as cur:
-#             cur.execute(sql, list(dados.values()))
-#     print(f"[OK] 1 registro inserido/atualizado em '{tabela}'.")
-
-
-
-
 @lru_cache(maxsize=None)
-def get_conflict_keys(tabela: str) -> tuple[str, ...]:
-    """Descobre as colunas da PK (ou de um índice UNIQUE) da tabela. Resultado fica em cache."""
-    schema, _, nome = tabela.rpartition(".")
+def get_conflict_keys(table: str) -> tuple[str, ...]:
+    """Finds primary key or UNIQUE index columns for the table. Result is cached."""
+    schema, _, table_name = table.rpartition(".")
     schema = schema or "public"
 
     query = """
@@ -245,31 +212,58 @@ def get_conflict_keys(tabela: str) -> tuple[str, ...]:
           AND {cond}
         ORDER BY array_position(i.indkey::int2[], a.attnum)
     """
-    ident = f'"{schema}"."{nome}"'
+    identifier = f'"{schema}"."{table_name}"'
 
     with get_connection() as conn:
         with conn.cursor() as cur:
-            # 1) tenta a chave primária
-            cur.execute(query.format(cond="i.indisprimary"), (ident,))
+            # 1) Try primary key
+            cur.execute(query.format(cond="i.indisprimary"), (identifier,))
             cols = [r[0] for r in cur.fetchall()]
 
-            # 2) fallback: primeiro índice único não-parcial
+            # 2) Fallback: first non-partial unique index
             if not cols:
                 cur.execute(
                     query.format(cond="i.indisunique AND i.indpred IS NULL")
                     .replace("ORDER BY", "ORDER BY i.indexrelid, "),
-                    (ident,),
+                    (identifier,),
                 )
                 rows = cur.fetchall()
-                cols = [r[0] for r in rows]  # pode misturar índices; ver nota abaixo
+                cols = [r[0] for r in rows]
 
     if not cols:
-        raise ValueError(f"Tabela '{tabela}' não tem PK nem índice UNIQUE.")
+        raise ValueError(f"Table '{table}' has no primary key or UNIQUE index.")
     return tuple(cols)
 
 
-def insert_one(tabela: str, dados: dict) -> None:
-    """Insere ou atualiza um registro usando a PK da tabela como chave de conflito."""
+def get_public_tables() -> list[str]:
+    """Returns a list of all public table names in the database."""
+    query = """
+        SELECT table_name
+        FROM information_schema.tables
+        WHERE table_schema = 'public'
+          AND table_type = 'BASE TABLE'
+        ORDER BY table_name;
+    """
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(query)
+            return [row[0] for row in cur.fetchall()]
+
+
+def upsert_dataframe(table: str, df: pd.DataFrame, batch_size: int = 500) -> int:
+    """
+    Inserts or updates multiple rows from a DataFrame into the target table,
+    automatically resolving primary keys or unique conflict constraints.
+    Returns the number of rows processed.
+    """
+    if df.empty:
+        return 0
+
+    conflict_keys = get_conflict_keys(table)
+    missing_keys = [col for col in conflict_keys if col not in df.columns]
+    if missing_keys:
+        raise ValueError(f"Missing required primary/conflict key columns in file: {missing_keys}")
+
     def sanitize(val):
         if hasattr(val, "item"):
             return val.item()
@@ -277,38 +271,87 @@ def insert_one(tabela: str, dados: dict) -> None:
             return None
         return val
 
-    dados = {k: sanitize(v) for k, v in dados.items()}
-    chaves = get_conflict_keys(tabela)
+    # Sanitize dataframe
+    records = df.to_dict(orient="records")
+    sanitized_records = [
+        {k: sanitize(v) for k, v in row.items()}
+        for row in records
+    ]
 
-    faltando = [c for c in chaves if c not in dados]
-    if faltando:
-        raise ValueError(f"Faltam as colunas de chave {faltando} em 'dados'.")
+    columns = list(df.columns)
+    table_identifier = sql.SQL(".").join(sql.Identifier(p) for p in table.split("."))
+    column_identifiers = sql.SQL(", ").join(sql.Identifier(k) for k in columns)
+    conflict_identifiers = sql.SQL(", ").join(sql.Identifier(k) for k in conflict_keys)
 
-    tabela_id = sql.SQL(".").join(sql.Identifier(p) for p in tabela.split("."))
-    colunas = sql.SQL(", ").join(sql.Identifier(k) for k in dados)
-    placeholders = sql.SQL(", ").join(sql.Placeholder() * len(dados))
-    conflito = sql.SQL(", ").join(sql.Identifier(k) for k in chaves)
-
-    updates = [k for k in dados if k not in chaves]
-    if updates:
-        acao = sql.SQL("DO UPDATE SET {}").format(
+    update_fields = [k for k in columns if k not in conflict_keys]
+    if update_fields:
+        action = sql.SQL("DO UPDATE SET {}").format(
             sql.SQL(", ").join(
-                sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(k)) for k in updates
+                sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(k)) for k in update_fields
             )
         )
     else:
-        acao = sql.SQL("DO NOTHING")
+        action = sql.SQL("DO NOTHING")
+
+    query_template = sql.SQL(
+        "INSERT INTO {} ({}) VALUES %s ON CONFLICT ({}) {}"
+    ).format(table_identifier, column_identifiers, conflict_identifiers, action)
+
+    total_rows = len(sanitized_records)
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            for i in range(0, total_rows, batch_size):
+                batch = sanitized_records[i:i + batch_size]
+                batch_values = [
+                    [row[col] for col in columns]
+                    for row in batch
+                ]
+                execute_values(cur, query_template.as_string(conn), batch_values)
+
+    return total_rows
+
+
+def insert_one(table: str, data: dict) -> None:
+    """Inserts or updates a record using the table's PK as conflict key."""
+    def sanitize(val):
+        if hasattr(val, "item"):
+            return val.item()
+        if pd.isna(val):
+            return None
+        return val
+
+    sanitized_data = {k: sanitize(v) for k, v in data.items()}
+    conflict_keys = get_conflict_keys(table)
+
+    missing_keys = [c for c in conflict_keys if c not in sanitized_data]
+    if missing_keys:
+        raise ValueError(f"Missing key columns {missing_keys} in 'data'.")
+
+    table_identifier = sql.SQL(".").join(sql.Identifier(p) for p in table.split("."))
+    columns = sql.SQL(", ").join(sql.Identifier(k) for k in sanitized_data)
+    placeholders = sql.SQL(", ").join(sql.Placeholder() * len(sanitized_data))
+    conflict_columns = sql.SQL(", ").join(sql.Identifier(k) for k in conflict_keys)
+
+    update_fields = [k for k in sanitized_data if k not in conflict_keys]
+    if update_fields:
+        action = sql.SQL("DO UPDATE SET {}").format(
+            sql.SQL(", ").join(
+                sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(k)) for k in update_fields
+            )
+        )
+    else:
+        action = sql.SQL("DO NOTHING")
 
     query = sql.SQL(
         "INSERT INTO {} ({}) VALUES ({}) ON CONFLICT ({}) {}"
-    ).format(tabela_id, colunas, placeholders, conflito, acao)
+    ).format(table_identifier, columns, placeholders, conflict_columns, action)
 
     with get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(query, list(dados.values()))
-    # print(f"[OK] 1 registro inserido/atualizado em '{tabela}'.")
+            cur.execute(query, list(sanitized_data.values()))
 
-def st_write_justify(text, word='none', color="green"):
+
+def st_write_justify(text: str, word: str = 'none', color: str = "green"):
     if word != 'none':
         text = re.sub(
             word,
@@ -322,161 +365,79 @@ def st_write_justify(text, word='none', color="green"):
         unsafe_allow_html=True
     )
 
-def update_github_json(df):
+
+def update_github_json(df: pd.DataFrame):
     try:
-        # Configurações
-        GITHUB_TOKEN = st.secrets["GITHUB_TOKEN"]
-        OWNER = "xandesantucci"
-        REPO = "streamlit_app"
-        FILE_PATH = "streamlit_app/gym.json"
-        BRANCH = "main"
-        # URL do arquivo
-        url = f"https://api.github.com/repos/{OWNER}/{REPO}/contents/{FILE_PATH}"
+        github_token = st.secrets["GITHUB_TOKEN"]
+        owner = "xandesantucci"
+        repo = "streamlit_app"
+        file_path = "streamlit_app/gym.json"
+        branch = "main"
+        url = f"https://api.github.com/repos/{owner}/{repo}/contents/{file_path}"
 
         headers = {
-            "Authorization": f"Bearer {GITHUB_TOKEN}",
+            "Authorization": f"Bearer {github_token}",
             "Accept": "application/vnd.github+json"
         }
 
-        # 1. Buscar SHA atual do arquivo
+        # 1. Fetch current file SHA
         response = requests.get(url, headers=headers)
 
         if response.status_code != 200:
-            raise Exception(f"Erro ao localizar arquivo: {response.text}")
+            raise Exception(f"Error locating file: {response.text}")
 
-        arquivo = response.json()
-        sha = arquivo["sha"]
+        file_data = response.json()
+        sha = file_data["sha"]
 
-        # Ler conteúdo atual
-        conteudo_atual = base64.b64decode(
-            arquivo["content"]
-        ).decode("utf-8")
+        # Read current content
+        current_content = base64.b64decode(file_data["content"]).decode("utf-8")
 
         try:
-            dados = json.loads(conteudo_atual)
-
-            if isinstance(dados, dict):
-                dados = [dados]
-
+            json_data = json.loads(current_content)
+            if isinstance(json_data, dict):
+                json_data = [json_data]
         except Exception:
-            dados = []
+            json_data = []
 
-        # Adicionar linhas do dataframe
-        for _, linha in df.iterrows():
+        # Append dataframe rows
+        for _, row in df.iterrows():
+            record = row.to_dict()
 
-            registro = linha.to_dict()
+            # Convert dates to string format
+            for key, val in record.items():
+                if pd.isna(val):
+                    record[key] = None
+                elif isinstance(val, (pd.Timestamp,)):
+                    record[key] = val.strftime("%Y-%m-%d %H:%M:%S")
+                elif hasattr(val, "strftime"):
+                    record[key] = val.strftime("%Y-%m-%d")
 
-            # Converter datas para string
-            for k, v in registro.items():
+            json_data.append(record)
 
-                if pd.isna(v):
-                    registro[k] = None
+        content = json.dumps(json_data, ensure_ascii=False, indent=4)
+        content_base64 = base64.b64encode(content.encode("utf-8")).decode("utf-8")
 
-                elif isinstance(
-                    v,
-                    (
-                        pd.Timestamp,
-                    )
-                ):
-                    registro[k] = v.strftime("%Y-%m-%d %H:%M:%S")
-
-                elif hasattr(v, "strftime"):
-                    registro[k] = v.strftime("%Y-%m-%d")
-
-            dados.append(registro)
-
-        # 2. Seu novo conteúdo JSON
-        # linha = df.iloc[0]
-
-        # novo_json = linha.to_dict()
-
-        conteudo = json.dumps(
-            dados,
-            ensure_ascii=False,
-            indent=4
-        )
-
-        conteudo_base64 = base64.b64encode(
-            conteudo.encode("utf-8")
-        ).decode("utf-8")
-
-        # 3. Atualizar arquivo
+        # 3. Update file on GitHub
         payload = {
-            "message": "Atualização automática do JSON",
-            "content": conteudo_base64,
+            "message": "Automatic JSON update",
+            "content": content_base64,
             "sha": sha,
-            "branch": BRANCH
+            "branch": branch
         }
 
-        response = requests.put(
-            url,
-            headers=headers,
-            json=payload
-        )
-
-        print("Status:", response.status_code)
+        response = requests.put(url, headers=headers, json=payload)
         st.write("Status:", response.status_code)
-
-        print(response.json())
 
         if response.status_code not in [200, 201]:
             raise Exception(response.text)
 
-
-
-        for exercise in df['exercise'].unique():
-            st.session_state.saved.append(f'exercise_saved_{exercise}')
+        if "saved" in st.session_state:
+            for exercise in df['exercise'].unique():
+                st.session_state.saved.append(f'exercise_saved_{exercise}')
 
         return response.json()
 
     except Exception as e:
-        print("Erro:", str(e))
-        st.write("Erro:", str(e))
+        print("Error:", str(e))
+        st.write("Error:", str(e))
         return None
-    
-#####################################################################################
-    # try:
-    #     with open(file_path, 'w') as f:
-    #         json.dump(new_data, f, indent=4)
-    #     return True
-    # except Exception as e:
-    #     print(f"Error updating JSON file: {e}")
-    #     return False
-
-# def message_whatsapp(mensagem):
-#     kit.sendwhatmsg_instantly("+5521980029229", mensagem)
-
-# def message_email(mensagem,assunto):
-#     from selenium import webdriver
-#     from selenium.webdriver.common.by import By
-#     from selenium.webdriver.common.keys import Keys
-#     from webdriver_manager.chrome import ChromeDriverManager
-#     from selenium.webdriver.chrome.service import Service
-#     import time
-
-#     # abrir navegador
-#     driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()))
-#     driver.get("https://mail.google.com/")
-
-#     # tempo para você logar manualmente
-#     time.sleep(20)
-
-#     # clicar em "Escrever"
-#     driver.find_element(By.XPATH, "//div[text()='Escrever']").click()
-#     time.sleep(3)
-
-#     # destinatário
-#     driver.find_element(By.NAME, "to").send_keys("destino@email.com")
-
-#     # assunto
-#     driver.find_element(By.NAME, "subjectbox").send_keys("Email automático via Python")
-
-#     # corpo
-#     body = driver.find_element(By.XPATH, "//div[@aria-label='Corpo da mensagem']")
-#     body.send_keys("Olá! Este email foi enviado automaticamente via Python.")
-
-#     # enviar
-#     body.send_keys(Keys.CONTROL + Keys.ENTER)
-
-#     time.sleep(5)
-#     driver.quit()

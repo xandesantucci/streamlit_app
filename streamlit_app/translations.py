@@ -9,6 +9,9 @@ TRANSLATIONS = {
     "lang_pt":           {"pt": "🇧🇷 Português",       "en": "🇧🇷 Portuguese"},
     "lang_en":           {"pt": "🇺🇸 Inglês",          "en": "🇺🇸 English"},
     "calendar":         {"pt": "Calendário de Treinos", "en": "Training Calendar"},
+    "cal_view_label":   {"pt": "Visualização:",        "en": "View:"},
+    "cal_view_week":    {"pt": "Semana",               "en": "Week"},
+    "cal_view_month":   {"pt": "Mês",                  "en": "Month"},
 
     # ── Gym page ──────────────────────────────────────────────────────────────
     "gym_title":         {"pt": "Academia",              "en": "Gym"},
@@ -67,6 +70,24 @@ TRANSLATIONS = {
     "meal_afternoon":    {"pt": "Lanche da tarde",     "en": "Afternoon Snack"},
     "meal_dinner":       {"pt": "Jantar",              "en": "Dinner"},
     "meal_supper":       {"pt": "Ceia",                "en": "Late Snack"},
+
+    # ── Settings page ─────────────────────────────────────────────────────────
+    "settings_title":       {"pt": "Configurações",                     "en": "Settings"},
+    "settings_desc":        {"pt": "Atualização e sincronização das bases de dados no Supabase.", "en": "Update and synchronize database tables in Supabase."},
+    "settings_target_table":{"pt": "Selecione a tabela de destino:",     "en": "Select target table:"},
+    "settings_file_upload": {"pt": "Faça upload do arquivo (CSV ou Excel)", "en": "Upload file (CSV or Excel)"},
+    "settings_upload_help": {"pt": "Formatos suportados: .csv, .xlsx, .xls", "en": "Supported formats: .csv, .xlsx, .xls"},
+    "settings_preview":     {"pt": "Pré-visualização dos dados",        "en": "Data Preview"},
+    "settings_btn_update":  {"pt": "🚀 Atualizar Base no Supabase",    "en": "🚀 Update Database in Supabase"},
+    "settings_success":     {"pt": "✅ Registros atualizados/inseridos com sucesso!", "en": "✅ Records successfully inserted/updated!"},
+    "settings_error":       {"pt": "❌ Erro ao atualizar base:",        "en": "❌ Error updating database:"},
+    "settings_mobile_title":{"pt": "📱 Instalar no Celular (App / PWA)", "en": "📱 Install on Mobile (App / PWA)"},
+    "settings_mobile_desc": {"pt": "Adicione este aplicativo diretamente à tela inicial do seu celular como um app nativo, sem necessidade de baixar pela loja.", "en": "Add this application directly to your home screen like a native app, without needing an app store."},
+    "settings_mobile_btn":  {"pt": "📲 Ver instruções de instalação",  "en": "📲 View installation instructions"},
+    "settings_ios_title":   {"pt": "🍎 iPhone / iPad (Safari):",        "en": "🍎 iPhone / iPad (Safari):"},
+    "settings_ios_steps":   {"pt": "1. Toque no ícone de Compartilhar (quadrado com seta para cima);\n2. Role para baixo e selecione **'Adicionar à Tela de Início'**;\n3. Toque em **'Adicionar'**.", "en": "1. Tap the Share button (square with arrow pointing up);\n2. Scroll down and tap **'Add to Home Screen'**;\n3. Tap **'Add'**."},
+    "settings_android_title":{"pt": "🤖 Android (Chrome):",              "en": "🤖 Android (Chrome):"},
+    "settings_android_steps":{"pt": "1. Toque no menu de três pontos (⋮) no canto superior direito;\n2. Selecione **'Instalar aplicativo'** ou **'Adicionar à tela inicial'**;\n3. Confirme em **'Instalar'**.", "en": "1. Tap the three dots menu (⋮) in the top-right corner;\n2. Select **'Install app'** or **'Add to Home screen'**;\n3. Confirm **'Install'**."},
 }
 
 
