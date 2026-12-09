@@ -160,7 +160,9 @@ for exercise in result['Exercise'].unique():
         done_placeholder = st.empty()
         timer_placeholder = st.empty()
 
-        col1, col2, col3, col4, col5 = st.columns([1, 1, 2.5, 2.5, 1])
+        # col1, col2, col3, col4, col5 = st.columns([1, 1, 2.5, 2.5, 1])
+        col1, col2, col3, col5 = st.columns([0.7, 0.75, 2.5, 1])
+
     
         with col1:
             st.markdown("""
@@ -222,15 +224,15 @@ for exercise in result['Exercise'].unique():
 
         with col3:
             if pd.isna(df_result['Now'].iloc[0]):
-                st.metric("🏋️ Atual", "-", border=True)
+                st.metric("🏋️ Peso", "-", border=True)
             else:
-                st.metric("🏋️ Atual", f"{df_result['Now'].iloc[0]:.1f} kg", border=True)
+                st.metric("🏋️ Peso", f"{df_result['Now'].iloc[0]:.1f} kg",delta= f"{df_result['Proposition'].iloc[0]:.1f} kg",delta_description='🎯 Meta', border=True)
                 
-        with col4:
-            if pd.isna(df_result['Proposition'].iloc[0]):
-                st.metric("🎯 Meta", "-", border=True)
-            else:
-                st.metric("🎯 Meta", f"{df_result['Proposition'].iloc[0]:.1f} kg", delta='8%', width="stretch", height="content", border=True)
+        # with col4:
+        #     if pd.isna(df_result['Proposition'].iloc[0]):
+        #         st.metric("🎯 Meta", "-", border=True)
+        #     else:
+        #         st.metric("🎯 Meta", f"{df_result['Proposition'].iloc[0]:.1f} kg", delta='8%', width="stretch", height="content", border=True)
 
         with col5:
             st.markdown("""
@@ -248,7 +250,8 @@ for exercise in result['Exercise'].unique():
                 key=f'save_button_id_{exercise}',
                 on_click=insert_one,
                 args=("fct_training", data_fct_update),
-                width='stretch'
+                # width='stretch'
+               
             )
 
         # Verifica se existe registro para este exercício na data de hoje
@@ -268,7 +271,7 @@ for exercise in result['Exercise'].unique():
         filled_series = total_series if exercise_done_today else min(performed_count, total_series)
 
         dots_html = "".join(
-            f'<span style="width:12px;height:12px;border-radius:50%;display:inline-block;'
+            f'<span style="width:15px;height:15px;border-radius:50%;display:inline-block;'
             + (
                 'background-color:#22c55e;border:1.5px solid #16a34a;'
                 if idx < filled_series

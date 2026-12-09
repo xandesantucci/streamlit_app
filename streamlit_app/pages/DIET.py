@@ -7,12 +7,12 @@ import plotly.express as px
 import requests
 import json
 
-st.set_page_config(
-    page_title="Diet",
-    page_icon="🥗",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+# st.set_page_config(
+#     page_title="Diet",
+#     # page_icon="🥗",
+#     layout="wide",
+#     initial_sidebar_state="expanded"
+# )
 
 st.markdown('<h1 class="section-header">🥗 Plano Alimentar</h1>', unsafe_allow_html=True)
 

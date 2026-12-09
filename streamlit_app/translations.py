@@ -30,7 +30,7 @@ TRANSLATIONS = {
     "gym_up":            {"pt": "Aumento",               "en": "Raise"},
 
     # ── Diet page ─────────────────────────────────────────────────────────────
-    "diet_title":        {"pt": "🥗 Plano Alimentar",  "en": "🥗 Meal Plan"},
+    "diet_title":        {"pt": "Plano Alimentar",  "en": "Meal Plan"},
     "diet_meal":         {"pt": "🍽️ Refeição:",       "en": "🍽️ Meal:"},
     "diet_date":         {"pt": "📅 Data:",            "en": "📅 Date:"},
     "diet_all":          {"pt": "Todas",               "en": "All"},

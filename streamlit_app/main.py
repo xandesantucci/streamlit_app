@@ -35,8 +35,8 @@ with st.sidebar:
         </style>
     """, unsafe_allow_html=True)
 
-    flag_options = ["🇧🇷 Português", "🇬🇧 English"]
-    default_selected = "🇧🇷 Português" if st.session_state.lang == "pt" else "🇬🇧 English"
+    flag_options = ["Português", "English"]
+    default_selected = "Português" if st.session_state.lang == "pt" else "English"
 
     selected_option = st.segmented_control(
         label="Idioma / Language",
@@ -48,7 +48,7 @@ with st.sidebar:
     )
 
     if selected_option:
-        chosen_lang = "pt" if "🇧🇷" in selected_option else "en"
+        chosen_lang = "pt" if "Português" in selected_option else "en"
         if chosen_lang != st.session_state.lang:
             st.session_state.lang = chosen_lang
             st.rerun()

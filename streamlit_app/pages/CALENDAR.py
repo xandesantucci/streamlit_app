@@ -153,7 +153,7 @@ def render_calendar_page(df: pd.DataFrame, df_dim: pd.DataFrame):
         "initialDate": today.isoformat(),
         "locale": "pt-br",
         "firstDay": 1,
-        "height": 450,
+        "height": 250,
         "headerToolbar": {
             "left": "prev,next today",
             "center": "title",

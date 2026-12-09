@@ -558,7 +558,7 @@ def update_github_json(df: pd.DataFrame):
         }
 
         response = requests.put(url, headers=headers, json=payload)
-        st.write("Status:", response.status_code)
+        # st.write("Status:", response.status_code)
 
         if response.status_code not in [200, 201]:
             raise Exception(response.text)

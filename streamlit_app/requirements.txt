@@ -11,3 +11,6 @@ Authlib>=1.3.2,!=1.6.6
 httpx
 streamlit_image_select
 streamlit_calendar
+pillow
+rapidocr_onnxruntime
+opencv-python

@@ -3,6 +3,7 @@ import streamlit as st
 import pandas as pd
 from utils import get_public_tables, upsert_dataframe, get_conflict_keys, export_table_with_dimensions, get_table_schema
 from translations import t
+from ocr import reconhecer_imagem
 
 st.set_page_config(
     page_title=t("settings_title", st.session_state.lang),
@@ -145,3 +146,60 @@ if uploaded_file is not None:
 
     except Exception as read_err:
         st.error(f"Erro ao ler o arquivo: {read_err}")
+
+    
+arquivo = st.file_uploader(
+    "Selecione o relatório Fitdays",
+    type=["jpg", "jpeg", "png"]
+)
+
+if arquivo is not None:
+
+    st.subheader("Imagem enviada")
+
+    st.image(
+        arquivo,
+        caption="Relatório Fitdays",
+        width=500
+    )
+
+    if st.button("🔍 Processar relatório"):
+
+        with st.spinner("Reconhecendo informações..."):
+
+            try:
+                dados = reconhecer_imagem(arquivo)
+
+                if dados:
+
+                    
+                    st.subheader("Textos identificados")
+
+                    df = pd.DataFrame(dados)
+
+                    st.dataframe(
+                        df,
+                        use_container_width=True,
+                        height=600
+                    )
+
+                    # Mostrar todo o texto reconhecido
+                    texto_completo = "\n".join(
+                        item["texto"] for item in dados
+                    )
+
+                    with st.expander("Visualizar texto completo do OCR"):
+                        st.text(texto_completo)
+
+                    # Permitir baixar os resultados
+                    st.download_button(
+                        "Baixar resultado do OCR",
+                        data=texto_completo,
+                        file_name="resultado_ocr.txt",
+                        mime="text/plain"
+                    )
+
+
+            except Exception as erro:
+
+                st.error(f"Erro no processamento: {erro}")
