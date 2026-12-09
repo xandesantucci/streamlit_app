@@ -130,15 +130,24 @@ for exercise in result['Exercise'].unique():
     reps_val = ""
     if not df_exercise_info.empty:
         first_info = df_exercise_info.iloc[0]
-        if "series" in df_exercise_info.columns and pd.notna(first_info["series"]):
-            series_val = str(first_info["series"])
-        elif "nbr_series" in df_exercise_info.columns and pd.notna(first_info["nbr_series"]):
+        if "nbr_series" in df_exercise_info.columns and pd.notna(first_info["nbr_series"]):
             series_val = str(first_info["nbr_series"])
+        elif "series" in df_exercise_info.columns and pd.notna(first_info["series"]):
+            series_val = str(first_info["series"])
 
-        if "rep" in df_exercise_info.columns and pd.notna(first_info["rep"]):
-            reps_val = str(first_info["rep"])
+        raw_reps = None
+        if "repetitions" in df_exercise_info.columns and pd.notna(first_info["repetitions"]):
+            raw_reps = first_info["repetitions"]
+        elif "rep" in df_exercise_info.columns and pd.notna(first_info["rep"]):
+            raw_reps = first_info["rep"]
         elif "reps" in df_exercise_info.columns and pd.notna(first_info["reps"]):
-            reps_val = str(first_info["reps"])
+            raw_reps = first_info["reps"]
+
+        if raw_reps is not None:
+            try:
+                reps_val = str(int(float(raw_reps)))
+            except (ValueError, TypeError):
+                reps_val = str(raw_reps)
 
     if series_val and reps_val:
         expander_title = f"{exercise} [{series_val} - {reps_val}]"
@@ -148,10 +157,10 @@ for exercise in result['Exercise'].unique():
         expander_title = exercise
 
     with st.expander(expander_title, key=f'my_expander_id_{exercise}'):
-        
+        done_placeholder = st.empty()
         timer_placeholder = st.empty()
 
-        col1, col2, col3, col4, col5, col6 = st.columns([1, 1, 2.5, 2.5, 1, 1])
+        col1, col2, col3, col4, col5 = st.columns([1, 1, 2.5, 2.5, 1])
     
         with col1:
             st.markdown("""
@@ -242,28 +251,44 @@ for exercise in result['Exercise'].unique():
                 width='stretch'
             )
 
-        with col6:
-            st.markdown("""
-            <style>
-            .center-column {
-                display: flex;
-                justify-content: center;
-                align-items:center;
-            }
-            </style>
-            """, unsafe_allow_html=True)
+        # Verifica se existe registro para este exercício na data de hoje
+        today_str = datetime.now().strftime('%Y-%m-%d')
+        exercise_done_today = False
+        if 'dt_ymd' in df_raw.columns:
+            df_ex_records = df_raw[df_raw['exercise'] == exercise.lower()]
+            if not df_ex_records.empty:
+                dates_str = pd.to_datetime(df_ex_records['dt_ymd']).dt.strftime('%Y-%m-%d')
+                exercise_done_today = today_str in dates_str.values
 
-            # Verifica se existe registro para este exercício na data de hoje
-            today_str = datetime.now().strftime('%Y-%m-%d')
-            exercise_done_today = False
-            if 'dt_ymd' in df_raw.columns:
-                df_ex_records = df_raw[df_raw['exercise'] == exercise.lower()]
-                if not df_ex_records.empty:
-                    dates_str = pd.to_datetime(df_ex_records['dt_ymd']).dt.strftime('%Y-%m-%d')
-                    exercise_done_today = today_str in dates_str.values
+        try:
+            total_series = max(1, int(float(target_series))) if pd.notna(target_series) else 1
+        except (ValueError, TypeError):
+            total_series = 1
 
-            st.session_state[f'checkbox_id_{exercise}'] = bool(exercise_done_today)
-            st.checkbox(t("gym_done", lang), key=f'checkbox_id_{exercise}', width='stretch')
+        filled_series = total_series if exercise_done_today else min(performed_count, total_series)
+
+        dots_html = "".join(
+            f'<span style="width:12px;height:12px;border-radius:50%;display:inline-block;'
+            + (
+                'background-color:#22c55e;border:1.5px solid #16a34a;'
+                if idx < filled_series
+                else 'background-color:transparent;border:1.5px solid rgba(148,163,184,0.6);'
+            )
+            + '"></span>'
+            for idx in range(total_series)
+        )
+
+        done_placeholder.markdown(
+            f"""
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
+                <span style="font-size:0.85rem;font-weight:500;">{t("gym_done", lang)}:</span>
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+                    {dots_html}
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
 
 try:

@@ -88,6 +88,11 @@ TRANSLATIONS = {
     "settings_ios_steps":   {"pt": "1. Toque no ícone de Compartilhar (quadrado com seta para cima);\n2. Role para baixo e selecione **'Adicionar à Tela de Início'**;\n3. Toque em **'Adicionar'**.", "en": "1. Tap the Share button (square with arrow pointing up);\n2. Scroll down and tap **'Add to Home Screen'**;\n3. Tap **'Add'**."},
     "settings_android_title":{"pt": "🤖 Android (Chrome):",              "en": "🤖 Android (Chrome):"},
     "settings_android_steps":{"pt": "1. Toque no menu de três pontos (⋮) no canto superior direito;\n2. Selecione **'Instalar aplicativo'** ou **'Adicionar à tela inicial'**;\n3. Confirme em **'Instalar'**.", "en": "1. Tap the three dots menu (⋮) in the top-right corner;\n2. Select **'Install app'** or **'Add to Home screen'**;\n3. Confirm **'Install'**."},
+    "settings_export_btn":  {"pt": "📥 Exportar Tabela (.xlsx)",         "en": "📥 Export Table (.xlsx)"},
+    "settings_download_btn":{"pt": "⬇️ Baixar Arquivo .xlsx",           "en": "⬇️ Download .xlsx File"},
+    "settings_export_dims": {"pt": "🔗 Dimensões conectadas:",          "en": "🔗 Connected dimensions:"},
+    "settings_export_none": {"pt": "Sem tabelas dimensão conectadas (exportação direta).", "en": "No connected dimension tables (direct export)."},
+    "settings_export_err":  {"pt": "❌ Erro ao exportar tabela:",       "en": "❌ Error exporting table:"},
 }
 
 

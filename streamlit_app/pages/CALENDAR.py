@@ -77,7 +77,9 @@ def get_suggested_workout_details(df: pd.DataFrame, group: str) -> pd.DataFrame:
         return pd.DataFrame()
 
     last_number = df_group["nbr_training"].max()
-    workout = df_group[df_group["nbr_training"] == last_number].sort_values("exercise_order")
+    workout = df_group[df_group["nbr_training"] == last_number]
+    if "order_exercise" in workout.columns:
+        workout = workout.sort_values("order_exercise")
     return workout
 
 

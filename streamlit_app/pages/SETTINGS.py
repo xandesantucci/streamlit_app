@@ -1,6 +1,7 @@
+import io
 import streamlit as st
 import pandas as pd
-from utils import get_public_tables, upsert_dataframe, get_conflict_keys
+from utils import get_public_tables, upsert_dataframe, get_conflict_keys, export_table_with_dimensions, get_table_schema
 from translations import t
 
 st.set_page_config(
@@ -58,6 +59,40 @@ with col_info:
         except Exception:
             st.info("ℹ️ Não foram detectadas restrições explícitas de chave.")
 
+if selected_table:
+    col_exp_btn, col_exp_dl = st.columns([1, 2])
+    with col_exp_btn:
+        if st.button(t("settings_export_btn", lang), key="btn_prepare_export"):
+            with st.spinner("Exportando dados e conectando dimensões..."):
+                try:
+                    df_export, connected_dims = export_table_with_dimensions(selected_table)
+                    buffer = io.BytesIO()
+                    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+                        df_export.to_excel(writer, index=False, sheet_name=selected_table[:31])
+                    st.session_state["export_payload"] = {
+                        "table": selected_table,
+                        "bytes": buffer.getvalue(),
+                        "rows": len(df_export),
+                        "dims": connected_dims,
+                    }
+                except Exception as export_err:
+                    st.error(f"{t('settings_export_err', lang)} {export_err}")
+
+    payload = st.session_state.get("export_payload")
+    if payload and payload.get("table") == selected_table:
+        with col_exp_dl:
+            st.download_button(
+                label=f"{t('settings_download_btn', lang)} ({payload['rows']} linhas)",
+                data=payload["bytes"],
+                file_name=f"{selected_table}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="btn_download_xlsx",
+            )
+        if payload["dims"]:
+            st.caption(f"{t('settings_export_dims', lang)} `{', '.join(payload['dims'])}`")
+        else:
+            st.caption(t("settings_export_none", lang))
+
 uploaded_file = st.file_uploader(
     t("settings_file_upload", lang),
     type=["csv", "xlsx", "xls"],
@@ -77,10 +112,30 @@ if uploaded_file is not None:
             uploaded_df = pd.read_excel(uploaded_file)
 
         st.subheader(t("settings_preview", lang))
-        st.write(f"Total de linhas no arquivo: **{len(uploaded_df)}** | Colunas: **{len(uploaded_df.columns)}**")
-        st.dataframe(uploaded_df.head(10), width='stretch')
 
-        if st.button(t("settings_btn_update", lang), type="primary"):
+        schema_info = get_table_schema(selected_table)
+        target_cols = [c for c in schema_info["all_columns"] if c in uploaded_df.columns]
+        extra_cols = [c for c in uploaded_df.columns if c not in schema_info["all_columns"]]
+        missing_required = [c for c in schema_info["required_columns"] if c not in uploaded_df.columns]
+
+        st.write(
+            f"Total de linhas no arquivo: **{len(uploaded_df)}** | "
+            f"Colunas da tabela `{selected_table}` encontradas: **{len(target_cols)}**"
+        )
+        if extra_cols:
+            st.info(
+                f"ℹ️ Colunas extras (de outras tabelas/dimensões) serão ignoradas na atualização: "
+                f"`{', '.join(map(str, extra_cols))}`"
+            )
+        if missing_required:
+            st.error(
+                f"❌ Faltam colunas obrigatórias para `{selected_table}`: "
+                f"`{', '.join(missing_required)}`"
+            )
+
+        st.dataframe(uploaded_df[target_cols].head(10) if target_cols else uploaded_df.head(10), width='stretch')
+
+        if st.button(t("settings_btn_update", lang), type="primary", disabled=bool(missing_required)):
             with st.spinner("Processando e atualizando dados no Supabase..."):
                 try:
                     rows_updated = upsert_dataframe(selected_table, uploaded_df)

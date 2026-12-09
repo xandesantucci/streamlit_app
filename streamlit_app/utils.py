@@ -250,19 +250,152 @@ def get_public_tables() -> list[str]:
             return [row[0] for row in cur.fetchall()]
 
 
+def get_connected_dimension_tables(base_table: str) -> list[str]:
+    """
+    Discovers dimension tables ('dim_*') linked directly or transitively to base_table
+    via foreign keys, primary keys, or matching 'cd_*' columns.
+    """
+    public_tables = get_public_tables()
+    dim_candidates = [t for t in public_tables if t != base_table and t.lower().startswith("dim_")]
+    if not dim_candidates:
+        return []
+
+    fk_query = """
+        SELECT tc.table_name AS source_table, ccu.table_name AS target_table
+        FROM information_schema.table_constraints AS tc
+        JOIN information_schema.constraint_column_usage AS ccu
+          ON ccu.constraint_name = tc.constraint_name
+         AND ccu.table_schema = tc.table_schema
+        WHERE tc.constraint_type = 'FOREIGN KEY'
+          AND tc.table_schema = 'public';
+    """
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            linked_tables = {base_table}
+            linked_cols = set(_get_table_columns(cur, base_table))
+
+            cur.execute(fk_query)
+            fk_edges = cur.fetchall()
+
+            dim_columns_map = {dim: _get_table_columns(cur, dim) for dim in dim_candidates}
+
+    dim_pks = {}
+    for dim in dim_candidates:
+        try:
+            dim_pks[dim] = list(get_conflict_keys(dim))
+        except Exception:
+            dim_pks[dim] = []
+
+    connected = []
+    remaining = list(dim_candidates)
+
+    while remaining:
+        progressed = False
+        for dim in list(remaining):
+            dim_cols = dim_columns_map[dim]
+            has_fk = any(src in linked_tables and tgt == dim for src, tgt in fk_edges)
+            pk_cols = dim_pks.get(dim, [])
+            has_pk_match = bool(pk_cols) and all(c in linked_cols for c in pk_cols)
+            has_cd_match = not pk_cols and any(
+                c.lower().startswith("cd_") and c in linked_cols for c in dim_cols
+            )
+
+            if has_fk or has_pk_match or has_cd_match:
+                connected.append(dim)
+                linked_tables.add(dim)
+                linked_cols.update(dim_cols)
+                remaining.remove(dim)
+                progressed = True
+
+        if not progressed:
+            break
+
+    return connected
+
+
+def export_table_with_dimensions(base_table: str) -> tuple[pd.DataFrame, list[str]]:
+    """
+    Loads base_table joined with all connected dimension tables and returns
+    (DataFrame, list of connected dimension table names).
+    """
+    connected_dims = get_connected_dimension_tables(base_table)
+    if connected_dims:
+        rows = select_fact_with_dimensions(base_table, connected_dims)
+    else:
+        rows = select_all(base_table)
+
+    df_export = pd.DataFrame(rows)
+    for col in df_export.columns:
+        if isinstance(df_export[col].dtype, pd.DatetimeTZDtype):
+            df_export[col] = df_export[col].dt.tz_localize(None)
+
+    return df_export, connected_dims
+
+
+def get_table_schema(table: str) -> dict:
+    """
+    Returns metadata for the target table:
+    - 'all_columns': all column names in ordinal order
+    - 'conflict_keys': primary key / unique conflict key columns
+    - 'required_columns': conflict keys plus NOT NULL columns without default/identity
+    """
+    schema, _, table_name = table.rpartition(".")
+    schema = schema or "public"
+
+    query = """
+        SELECT column_name, is_nullable, column_default, is_identity
+        FROM information_schema.columns
+        WHERE table_schema = %s
+          AND table_name = %s
+        ORDER BY ordinal_position;
+    """
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(query, (schema, table_name))
+            rows = cur.fetchall()
+
+    if not rows:
+        raise ValueError(f"Table '{table}' not found or has no columns.")
+
+    all_columns = [r[0] for r in rows]
+    conflict_keys = list(get_conflict_keys(table))
+    not_null_no_default = [
+        col for col, is_nullable, col_default, is_identity in rows
+        if is_nullable == "NO" and col_default is None and is_identity != "YES"
+    ]
+
+    required_columns = []
+    for col in conflict_keys + not_null_no_default:
+        if col not in required_columns:
+            required_columns.append(col)
+
+    return {
+        "all_columns": all_columns,
+        "conflict_keys": conflict_keys,
+        "required_columns": required_columns,
+    }
+
+
 def upsert_dataframe(table: str, df: pd.DataFrame, batch_size: int = 500) -> int:
     """
     Inserts or updates multiple rows from a DataFrame into the target table,
-    automatically resolving primary keys or unique conflict constraints.
+    validating required columns and ignoring extra columns not in the target table.
     Returns the number of rows processed.
     """
     if df.empty:
         return 0
 
-    conflict_keys = get_conflict_keys(table)
-    missing_keys = [col for col in conflict_keys if col not in df.columns]
-    if missing_keys:
-        raise ValueError(f"Missing required primary/conflict key columns in file: {missing_keys}")
+    schema = get_table_schema(table)
+    conflict_keys = schema["conflict_keys"]
+    missing_required = [col for col in schema["required_columns"] if col not in df.columns]
+    if missing_required:
+        raise ValueError(
+            f"Missing required columns for table '{table}': {missing_required}"
+        )
+
+    columns = [col for col in schema["all_columns"] if col in df.columns]
+    df_filtered = df[columns]
 
     def sanitize(val):
         if hasattr(val, "item"):
@@ -271,14 +404,13 @@ def upsert_dataframe(table: str, df: pd.DataFrame, batch_size: int = 500) -> int
             return None
         return val
 
-    # Sanitize dataframe
-    records = df.to_dict(orient="records")
+    # Sanitize dataframe using only target table columns
+    records = df_filtered.to_dict(orient="records")
     sanitized_records = [
         {k: sanitize(v) for k, v in row.items()}
         for row in records
     ]
 
-    columns = list(df.columns)
     table_identifier = sql.SQL(".").join(sql.Identifier(p) for p in table.split("."))
     column_identifiers = sql.SQL(", ").join(sql.Identifier(k) for k in columns)
     conflict_identifiers = sql.SQL(", ").join(sql.Identifier(k) for k in conflict_keys)
